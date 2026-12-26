@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#130c24">
+<title>星海</title>
+<style>
+*{box-sizing:border-box}
+html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#130c24}
+.universe{width:100%;height:100%;position:relative;display:grid;place-items:center;isolation:isolate;overflow:hidden;touch-action:none;
+background:radial-gradient(ellipse at 50% 50%,#68499191 0%,#4d347756 25%,transparent 62%),radial-gradient(ellipse at 18% 22%,#5c387a40,transparent 55%),radial-gradient(ellipse at 90% 80%,#4c367b40,transparent 55%),linear-gradient(155deg,#231432,#120c20 62%,#21152e)}
+.universe::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:1;background:radial-gradient(ellipse at center,transparent 34%,#09061266)}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+h1{position:relative;z-index:2;margin:0;pointer-events:none;user-select:none;font-family:"Songti SC","STSong","SimSun","Noto Serif CJK SC",serif;font-size:clamp(76px,12vw,150px);font-weight:400;line-height:1.4;letter-spacing:.24em;padding-inline-start:.24em;color:#eaddff;background:linear-gradient(145deg,#fffaff 10%,#f2dfff 34%,#c9a9ff 70%,#f5bfe9 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 0 14px #e4c4ff86) drop-shadow(0 0 42px #b08dea75);animation:breathe 7s ease-in-out infinite alternate}
+@keyframes breathe{to{filter:drop-shadow(0 0 23px #f3d7ff9c) drop-shadow(0 0 50px #bc91f699)}}
+@media(prefers-reduced-motion:reduce){h1{animation:none}}
+</style>
+</head>
+<body>
+<main class="universe" id="universe">
+<canvas id="sky" aria-hidden="true"></canvas>
+<h1>星海</h1>
+</main>
+<script>
+(()=>{
+'use strict';
+const sky=document.querySelector('#sky'),universe=document.querySelector('#universe');
+const ctx=sky.getContext('2d',{alpha:true});if(!ctx)return;
+const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+const TAU=Math.PI*2,rnd=(a,b)=>a+Math.random()*(b-a),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const colors=['#f5ecff','#dfcaff','#baa4fa','#f0c6ff','#c9d5ff'];
+let w=0,h=0,radius=0,tilt=0,flatten=.48,stars=[],background=[],sparks=[],waves=[],last=0,raf=0,clock=0;
+let pointer={x:0,y:0,active:false};
+
+// One reusable glow sprite per color; every star still keeps independent position and velocity.
+const glows=colors.map(color=>{
+  const sprite=document.createElement('canvas');sprite.width=sprite.height=64;
+  const c=sprite.getContext('2d'),g=c.createRadialGradient(32,32,0,32,32,32);
+  g.addColorStop(0,'#ffffff');g.addColorStop(.10,color);g.addColorStop(.25,color+'a0');
+  g.addColorStop(.52,color+'26');g.addColorStop(1,color+'00');c.fillStyle=g;c.fillRect(0,0,64,64);
+  return sprite;
+});
+function newStar(){
+  const r=Math.pow(Math.random(),.75)*1.23+.025,arm=Math.floor(rnd(0,3));
+  const a=arm*TAU/3+4.5*r+rnd(-.29,.29)*(1+r)+(Math.random()<.2?rnd(-Math.PI,Math.PI):0);
+  const bright=Math.random()<.085;
+  return {r,a,z:rnd(-.09,.09)*(1-r*.35),color:Math.floor(rnd(0,colors.length)),
+    size:bright?rnd(1.15,2.25):rnd(.28,1.12),alpha:bright?rnd(.63,1):rnd(.18,.77),
+    phase:rnd(0,TAU),pulse:rnd(.22,1.45),speed:rnd(.016,.032)/(.35+r),
+    ox:0,oy:0,vx:0,vy:0,heat:0,prevX:0,prevY:0,fresh:true};
+}
+function resize(){
+  w=universe.clientWidth;h=universe.clientHeight;
+  const dpr=Math.min(devicePixelRatio||1,2);
+  sky.width=Math.round(w*dpr);sky.height=Math.round(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);
+  const portrait=h>w;
+  radius=portrait?Math.max(w*.72,h*.6):Math.max(w*.61,h*.66);
+  tilt=portrait?-.95:-.43;flatten=portrait?.46:.48;
+  const count=Math.round(clamp(w*h/480,1000,3600));
+  stars=Array.from({length:count},newStar);
+  background=Array.from({length:Math.round(clamp(w*h/6500,85,320))},()=>({
+    x:rnd(0,w),y:rnd(0,h),size:rnd(.26,1.06),alpha:rnd(.12,.55),phase:rnd(0,TAU)
+  }));
+  sparks=[];waves=[];if(reduced.matches)render(0);
+}
+function project(s){
+  const rr=s.r*radius,u=Math.cos(s.a)*rr,v=Math.sin(s.a)*rr*flatten+s.z*radius;
+  const ripple=Math.sin(s.a*2+s.r*13+clock*.17)*6*s.r;
+  return [w*.5+u*Math.cos(tilt)-v*Math.sin(tilt),h*.5+u*Math.sin(tilt)+v*Math.cos(tilt)+ripple];
+}
+function dot(x,y,size,alpha,color,glowing){
+  if(alpha<=.01||x<-25||y<-25||x>w+25||y>h+25)return;
+  ctx.globalAlpha=clamp(alpha,0,1);
+  if(glowing){const d=size*9;ctx.drawImage(glows[color],x-d/2,y-d/2,d,d)}
+  ctx.fillStyle=colors[color];ctx.beginPath();ctx.arc(x,y,size,0,TAU);ctx.fill();
+}
+function render(dt){
+  clock+=dt;ctx.clearRect(0,0,w,h);ctx.globalCompositeOperation='source-over';
+  for(const s of background)dot(s.x,s.y,s.size,s.alpha*(.73+.27*Math.sin(clock*.48+s.phase)),1,s.size>.85);
+  ctx.globalCompositeOperation='lighter';
+  for(const wave of waves)wave.age+=dt;
+  for(const s of stars){
+    // Differential rotation lets each star orbit at its own speed.
+    s.a+=s.speed*dt;
+    const [bx,by]=project(s);
+    let x=bx+s.ox,y=by+s.oy;
+    if(pointer.active){
+      const dx=x-pointer.x,dy=y-pointer.y,d=Math.hypot(dx,dy),reach=Math.min(155,w*.30);
+      if(d<reach&&d>.1){const f=(1-d/reach)**2*460;s.vx+=dx/d*f*dt;s.vy+=dy/d*f*dt}
+    }
+    // Local radial force arrives as a traveling wave after each click.
+    for(const wave of waves){
+      const dx=x-wave.x,dy=y-wave.y,d=Math.hypot(dx,dy),edge=Math.abs(d-wave.age*420);
+      if(edge<65&&d>.1){
+        const f=(1-edge/65)*Math.exp(-wave.age*1.1)*1650;
+        s.vx+=dx/d*f*dt;s.vy+=dy/d*f*dt;s.heat=Math.min(1,s.heat+dt*6);
+      }
+    }
+    s.vx-=s.ox*1.4*dt;s.vy-=s.oy*1.4*dt;
+    const drag=Math.exp(-1.6*dt);s.vx*=drag;s.vy*=drag;s.ox+=s.vx*dt;s.oy+=s.vy*dt;
+    s.heat*=Math.exp(-2*dt);x=bx+s.ox;y=by+s.oy;
+    const alpha=Math.min(1,s.alpha*(.72+.28*Math.sin(clock*s.pulse+s.phase))+s.heat*.55);
+    const size=s.size*(1+s.heat*.35);
+    if(!s.fresh&&s.size>1.0&&Math.hypot(s.vx,s.vy)>15){
+      ctx.globalAlpha=alpha*.35;ctx.strokeStyle=colors[s.color];ctx.lineWidth=Math.max(.4,size*.7);
+      ctx.beginPath();ctx.moveTo(s.prevX,s.prevY);ctx.lineTo(x,y);ctx.stroke();
+    }
+    dot(x,y,size,alpha,s.color,size>.95||s.heat>.2);
+    s.prevX=x;s.prevY=y;s.fresh=false;
+  }
+  for(const wave of waves){
+    const a=Math.max(0,1-wave.age/.95);
+    if(a>0){ctx.globalAlpha=a*.20;ctx.strokeStyle='#ead8ff';ctx.lineWidth=1.4;ctx.beginPath();ctx.arc(wave.x,wave.y,Math.max(2,wave.age*420),0,TAU);ctx.stroke()}
+  }
+  waves=waves.filter(wave=>wave.age*420<Math.hypot(w,h)+65&&wave.age<3.5);
+  // Newly created sparks have finite lifetimes, momentum and drag.
+  for(const p of sparks){
+    p.age+=dt;const fade=Math.max(0,1-p.age/p.life),px=p.x,py=p.y,drag=Math.exp(-1.25*dt);
+    p.vx*=drag;p.vy*=drag;p.x+=p.vx*dt;p.y+=p.vy*dt;
+    ctx.globalAlpha=fade*.7;ctx.strokeStyle=colors[p.color];ctx.lineWidth=p.size*.75;
+    ctx.beginPath();ctx.moveTo(px,py);ctx.lineTo(p.x,p.y);ctx.stroke();
+    dot(p.x,p.y,p.size*(.55+fade*.45),fade,p.color,true);
+  }
+  sparks=sparks.filter(p=>p.age<p.life);ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';
+}
+function loop(now){const dt=last?Math.min((now-last)/1000,.04):0;last=now;render(dt);raf=requestAnimationFrame(loop)}
+function start(){cancelAnimationFrame(raf);last=0;if(!reduced.matches)raf=requestAnimationFrame(loop);else render(0)}
+function burst(x,y){
+  if(reduced.matches){
+    render(0);ctx.globalCompositeOperation='lighter';
+    for(let i=0;i<30;i++){const a=rnd(0,TAU),r=rnd(10,65);dot(x+Math.cos(a)*r,y+Math.sin(a)*r,rnd(.6,1.7),.9,1,true)}
+    ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';return;
+  }
+  waves.push({x,y,age:0});if(waves.length>7)waves.shift();
+  for(let i=0,n=w<600?65:110;i<n;i++){
+    const a=rnd(0,TAU),v=rnd(40,290);
+    sparks.push({x:x+rnd(-3,3),y:y+rnd(-3,3),vx:Math.cos(a)*v,vy:Math.sin(a)*v,color:Math.floor(rnd(0,colors.length)),size:rnd(.45,1.6),age:0,life:rnd(.6,2.4)});
+  }
+  if(sparks.length>700)sparks.splice(0,sparks.length-700);
+}
+universe.addEventListener('pointermove',e=>{pointer={x:e.clientX,y:e.clientY,active:true}},{passive:true});
+universe.addEventListener('pointerleave',()=>{pointer.active=false});
+universe.addEventListener('pointercancel',()=>{pointer.active=false});
+universe.addEventListener('pointerdown',e=>{if(e.button===0)burst(e.clientX,e.clientY)});
+universe.addEventListener('pointerup',e=>{if(e.pointerType!=='mouse')pointer.active=false});
+window.addEventListener('resize',resize,{passive:true});
+reduced.addEventListener('change',()=>{waves=[];sparks=[];start()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){cancelAnimationFrame(raf);last=0}else start()});
+resize();start();
+})();
+</script>
+</body>
+</html>
